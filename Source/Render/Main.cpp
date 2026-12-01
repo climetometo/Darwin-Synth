@@ -1,4 +1,5 @@
 #include "Synth.h"
+#include "EvolutionRender.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -149,16 +150,22 @@ bool verifyWav(const juce::File& file, const juce::AudioBuffer<float>& reference
 int main(int argc, char** argv)
 {
     const std::string_view command = argc > 1 ? argv[1] : "";
+    if (argc == 2 && command == "--self-test-genome") {
+        if (verifyDnaFormat()) return 0;
+        std::cerr << "DNA format round-trip or rejection check failed\n";
+        return 1;
+    }
     const auto& patches = darwin::factoryPatches();
     if (argc == 2 && command == "--list") {
         for (const auto& patch : patches) std::cout << patch.id << "  " << patch.name << '\n';
         return 0;
     }
     const bool selfTest = command == "--self-test";
+    const bool evolution = command == "--population";
     const bool all = command == "--all" || selfTest;
     const auto found = std::find_if(patches.begin(), patches.end(), [command](const auto& patch) { return patch.id == command; });
-    if (argc != 3 || (!all && found == patches.end())) {
-        std::cerr << "Usage: DarwinRender --list | --all <directory> | <patch-id> <directory>\n";
+    if (argc != 3 || (!all && !evolution && found == patches.end())) {
+        std::cerr << "Usage: DarwinRender --list | --all <directory> | --population <directory> | <patch-id> <directory>\n";
         return 2;
     }
     const auto directory = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]));
@@ -166,6 +173,29 @@ int main(int argc, char** argv)
     if (status.failed()) {
         std::cerr << status.getErrorMessage() << '\n';
         return 1;
+    }
+    if (evolution) {
+        constexpr std::uint64_t seed = 0xDA471A21;
+        const auto root = darwin::initialise(seed);
+        const auto next = darwin::breed(root, 0x25, seed + 1, {});
+        if (!next) return 1;
+        for (int generation = 0; generation < 2; ++generation) {
+            const auto& population = generation == 0 ? root : *next;
+            for (int i = 0; i < darwin::Population::size; ++i) {
+                const auto& candidate = population.candidates[i];
+                const auto samples = darwin::renderAudition(candidate.genome, sampleRate);
+                const auto meter = darwin::analyseAudition(samples, sampleRate);
+                juce::AudioBuffer<float> audio(2, static_cast<int>(samples[0].size()));
+                for (int ch = 0; ch < 2; ++ch)
+                    audio.copyFrom(ch, 0, samples[ch].data(), audio.getNumSamples(), meter.auditionGain());
+                const auto id = "g" + juce::String(generation) + "-" + juce::String(i + 1);
+                const auto wave = directory.getChildFile(id + ".wav");
+                if (!writeWav(wave, audio) || !verifyWav(wave, audio)
+                    || !directory.getChildFile(id + ".json").replaceWithText(darwin::genomeJson(candidate.genome)))
+                    return 1;
+            }
+        }
+        return 0;
     }
     for (int i = 0; i < darwin::factoryPatchCount; ++i) {
         if (!all && &patches[i] != &*found) continue;
