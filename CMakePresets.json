@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "windows-x64",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/windows-x64"
+    }
+  ],
+  "buildPresets": [
+    {"name": "windows-release", "configurePreset": "windows-x64", "configuration": "Release", "jobs": 4}
+  ],
+  "testPresets": [
+    {"name": "windows-release", "configurePreset": "windows-x64", "configuration": "Release", "output": {"outputOnFailure": true}}
+  ]
+}
