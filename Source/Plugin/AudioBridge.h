@@ -7,36 +7,6 @@
 
 namespace darwin {
 
-class PatchChannel {
-public:
-    PatchChannel() { publish(Genome::fromPatch(factoryPatches()[0].patch)); }
-
-    // The processor serialises publishers on its control side.
-    void publish(const Genome& genome) noexcept
-    {
-        version_.fetch_add(1);
-        for (std::size_t i = 0; i < geneCount; ++i) genes_[i].store(genome.values[i]);
-        version_.fetch_add(1);
-    }
-
-    bool read(Genome& destination, unsigned& observed) const noexcept
-    {
-        const auto start = version_.load();
-        if ((start & 1U) != 0 || start == observed) return false;
-        Genome snapshot;
-        for (std::size_t i = 0; i < geneCount; ++i) snapshot.values[i] = genes_[i].load();
-        if (start != version_.load()) return false;
-        destination = snapshot;
-        observed = start;
-        return true;
-    }
-
-private:
-    static_assert(std::atomic<float>::is_always_lock_free && std::atomic<unsigned>::is_always_lock_free);
-    std::array<std::atomic<float>, geneCount> genes_ {};
-    std::atomic<unsigned> version_ {0};
-};
-
 class PreviewPlayer {
 public:
     static constexpr int rate = 48000;

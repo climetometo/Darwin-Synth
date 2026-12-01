@@ -7,7 +7,7 @@ public:
         factory_.setTextWhenNothingSelected("Factory presets");
         factory_.onChange = [this] {
             if (factory_.getSelectedId() > 0) {
-                processor_.setCurrentProgram(factory_.getSelectedId() - 1);
+                processor_.useFactory(factory_.getSelectedId() - 1);
                 report("Factory patch loaded for MIDI.");
             }
         };
@@ -26,6 +26,7 @@ public:
         lock_.onClick = [this] { locks_.genes.set(static_cast<std::size_t>(genes_.getSelectedId() - 1), lock_.getToggleState()); };
 
         history_.onChange = [this] {
+            const std::lock_guard lock(lab().control);
             const int generation = history_.getSelectedId() - 1;
             if (!lab().busy() && lab().session.visit(generation)) attachGeneration();
         };
@@ -40,13 +41,14 @@ public:
         evolve_.onClick = [this] { generate(false); };
         stop_.onClick = [this] { lab().stop(); };
         loadFavourite_.onClick = [this] {
-            if (const auto* entry = favourite()) {
+            if (const auto entry = favourite()) {
                 processor_.useGenome(entry->genome);
                 report("Saved sound loaded for MIDI.");
             }
         };
-        hearFavourite_.onClick = [this] { if (const auto* entry = favourite()) lab().audition(entry->genome); };
+        hearFavourite_.onClick = [this] { if (const auto entry = favourite()) lab().audition(entry->genome); };
         removeFavourite_.onClick = [this] {
+            const std::lock_guard lock(lab().control);
             if (lab().session.removeFavourite(favourites_.getSelectedId() - 1)) updateFavourites();
         };
         import_.onClick = [this] { exchangeDna(false); };
@@ -57,10 +59,10 @@ public:
             card.name.setColour(juce::Label::textColourId, juce::Colour(0xff9be6d3));
             for (auto* component : std::array<juce::Component*, 5> {&card.name, &card.play, &card.parent, &card.use, &card.save})
                 addAndMakeVisible(*component);
-            card.play.onClick = [this, i] { if (const auto* entry = candidate(i)) lab().audition(entry->genome); };
+            card.play.onClick = [this, i] { if (const auto entry = candidate(i)) lab().audition(entry->genome); };
             card.parent.onClick = [this] { syncButtons(); };
             card.use.onClick = [this, i] {
-                if (const auto* entry = candidate(i)) {
+                if (const auto entry = candidate(i)) {
                     processor_.useGenome(entry->genome);
                     report("Candidate " + juce::String(i + 1) + " is live on MIDI.");
                 }
@@ -68,6 +70,7 @@ public:
             card.save.onClick = [this, i] { save(i); };
         }
         setSize(920, 570);
+        const std::lock_guard lock(lab().control);
         attachGeneration();
         updateFavourites();
         if (lab().session.current() == nullptr && !lab().busy()) generate(true);
@@ -163,17 +166,19 @@ private:
 
     bool locked() const { return locks_.genes[static_cast<std::size_t>(genes_.getSelectedId() - 1)]; }
 
-    const darwin::Candidate* candidate(int i) const
+    std::optional<darwin::Candidate> candidate(int i) const
     {
+        const std::lock_guard lock(lab().control);
         const auto* node = lab().session.current();
-        return node == nullptr ? nullptr : &node->population.candidates[i];
+        return node == nullptr ? std::nullopt : std::optional<darwin::Candidate>(node->population.candidates[i]);
     }
 
-    const darwin::Favourite* favourite() const
+    std::optional<darwin::Favourite> favourite() const
     {
+        const std::lock_guard lock(lab().control);
         const auto selected = static_cast<std::size_t>(favourites_.getSelectedId() - 1);
         const auto& entries = lab().session.favourites();
-        return selected < entries.size() ? &entries[selected] : nullptr;
+        return selected < entries.size() ? std::optional<darwin::Favourite>(entries[selected]) : std::nullopt;
     }
 
     void report(const juce::String& message) { status_.setText(message, juce::dontSendNotification); }
@@ -207,6 +212,7 @@ private:
 
     void attachGeneration()
     {
+        const std::lock_guard lock(lab().control);
         const auto& session = lab().session;
         history_.clear(juce::dontSendNotification);
         for (int i = 0; i < static_cast<int>(session.history().size()); ++i) {
@@ -218,9 +224,9 @@ private:
         for (int i = 0; i < darwin::Population::size; ++i) {
             auto& card = cards_[i];
             card.parent.setToggleState(false, juce::dontSendNotification);
-            const auto* entry = candidate(i);
+            const auto entry = candidate(i);
             juce::String name = "Candidate " + juce::String(i + 1);
-            if (entry != nullptr) {
+            if (entry) {
                 if (entry->elite) name += " · Elite";
                 if (entry->parents != 0) {
                     name += "\nParents";
@@ -236,6 +242,7 @@ private:
 
     void syncButtons()
     {
+        const std::lock_guard lock(lab().control);
         initialise_.setEnabled(!lab().busy());
         evolve_.setEnabled(!lab().busy() && selectedParents() != 0);
         history_.setEnabled(!lab().busy() && lab().session.current() != nullptr);
@@ -246,9 +253,10 @@ private:
 
     void save(int i)
     {
-        const auto* entry = candidate(i);
+        const std::lock_guard lock(lab().control);
+        const auto entry = candidate(i);
         const int generation = lab().session.cursor();
-        if (entry == nullptr) return;
+        if (!entry) return;
         const auto label = ("G" + juce::String(generation + 1) + " / Candidate " + juce::String(i + 1)).toStdString();
         report(lab().session.saveFavourite({label, entry->genome, generation, i})
             ? "Candidate saved to your library." : "Already saved or library is full.");
@@ -257,6 +265,7 @@ private:
 
     void updateFavourites()
     {
+        const std::lock_guard lock(lab().control);
         favourites_.clear(juce::dontSendNotification);
         int item = 0;
         for (const auto& entry : lab().session.favourites()) favourites_.addItem(entry.label, ++item);
@@ -286,6 +295,7 @@ private:
                     const auto genome = file.getSize() <= 32768 ? darwin::readGenomeJson(file.loadFileAsString()) : std::nullopt;
                     if (genome) {
                         self->processor_.useGenome(*genome);
+                        const std::lock_guard lock(self->lab().control);
                         self->lab().session.saveFavourite({file.getFileNameWithoutExtension().substring(0, 24).toStdString(),
                                                           *genome});
                         self->updateFavourites();
@@ -299,6 +309,14 @@ private:
 
     void timerCallback() override
     {
+        const std::lock_guard lock(lab().control);
+        if (displayedRevision_ != lab().revision) {
+            displayedRevision_ = lab().revision;
+            attachGeneration();
+            updateFavourites();
+            report("Project state restored.");
+        }
+        const bool wasBusy = lab().busy();
         switch (lab().poll()) {
             case darwin::Lab::Poll::added:
                 attachGeneration();
@@ -310,11 +328,14 @@ private:
                 syncButtons();
                 report("No viable offspring. Try different parents or unlock a gene.");
                 break;
-            case darwin::Lab::Poll::waiting: break;
+            case darwin::Lab::Poll::waiting:
+                if (wasBusy && !lab().busy()) syncButtons();
+                break;
         }
     }
 
     Processor& processor_;
+    unsigned displayedRevision_ = 0;
     std::array<Card, darwin::Population::size> cards_;
     juce::ComboBox factory_, history_, favourites_, genes_;
     juce::TextEditor seed_;

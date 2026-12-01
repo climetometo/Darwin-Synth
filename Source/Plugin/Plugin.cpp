@@ -1,5 +1,7 @@
 #include "Synth.h"
 #include "Lab.h"
+#include "Parameters.h"
+#include "ProjectState.h"
 #include "../Shared/GenomeJson.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -12,7 +14,8 @@ namespace {
 
 class Processor final : public juce::AudioProcessor {
 public:
-    Processor() : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)) {}
+    Processor() : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+                  parameters_(*this) {}
 
     const juce::String getName() const override { return "Darwin Synth"; }
     bool acceptsMidi() const override { return true; }
@@ -28,8 +31,7 @@ public:
 
     void prepareToPlay(double sampleRate, int) override
     {
-        appliedProgram_ = -2;
-        liveVersion_ = 0;
+        appliedPatch_.reset();
         updatePatch();
         synth_.prepare(sampleRate);
         lab.preview.prepare(sampleRate);
@@ -82,10 +84,13 @@ public:
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
     int getNumPrograms() override { return darwin::factoryPatchCount; }
-    int getCurrentProgram() override { return std::max(0, program_.load(std::memory_order_relaxed)); }
+    int getCurrentProgram() override { return program_.load(std::memory_order_relaxed); }
     void setCurrentProgram(int index) override
     {
-        if (index >= 0 && index < getNumPrograms()) program_.store(index, std::memory_order_relaxed);
+        if (index < 0 || index >= getNumPrograms()) return;
+        program_.store(index, std::memory_order_relaxed);
+        requestedProgram_.store(index, std::memory_order_release);
+        applyRequestedProgram();
     }
     const juce::String getProgramName(int index) override
     {
@@ -95,55 +100,71 @@ public:
     void changeProgramName(int, const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock& output) override
     {
-        juce::MemoryOutputStream stream(output, false);
-        stream.writeInt(1);
-        stream.writeInt(getCurrentProgram());
+        const std::lock_guard lock(lab.control);
+        darwin::project::encode({liveGenome(), getCurrentProgram(), lab.session}, output);
     }
+
     void setStateInformation(const void* data, int size) override
     {
-        if (data == nullptr || size != 8) return;
-        juce::MemoryInputStream stream(data, static_cast<std::size_t>(size), false);
-        if (stream.readInt() == 1) setCurrentProgram(stream.readInt());
+        auto state = darwin::project::decode(data, size);
+        if (!state) return;
+        const std::lock_guard lock(lab.control);
+        requestedProgram_.store(-1, std::memory_order_release);
+        parameters_.apply(state->active, false);
+        program_.store(state->factory, std::memory_order_relaxed);
+        lab.stop();
+        lab.session = std::move(state->lab);
+        ++lab.revision;
     }
+
+    void useFactory(int index)
+    {
+        if (index < 0 || index >= getNumPrograms()) return;
+        program_.store(index, std::memory_order_relaxed);
+        useGenome(darwin::Genome::fromPatch(darwin::factoryPatches()[index].patch));
+    }
+
     void useGenome(const darwin::Genome& genome)
     {
-        custom_.publish(genome);
-        program_.store(-1, std::memory_order_release);
+        requestedProgram_.store(-1, std::memory_order_release);
+        parameters_.apply(genome, true);
     }
 
     darwin::Genome liveGenome() const
     {
-        const int program = program_.load(std::memory_order_acquire);
-        if (program >= 0) return darwin::Genome::fromPatch(darwin::factoryPatches()[program].patch);
-        darwin::Genome snapshot = darwin::Genome::fromPatch({});
-        unsigned version = 0;
-        custom_.read(snapshot, version);
-        return snapshot;
+        const int pending = requestedProgram_.load(std::memory_order_acquire);
+        return pending >= 0 ? darwin::Genome::fromPatch(darwin::factoryPatches()[pending].patch)
+                            : parameters_.current();
     }
 
+    juce::RangedAudioParameter& geneParameter(darwin::Gene gene) noexcept { return parameters_.get(gene); }
+
 private:
-    void updatePatch()
+    void applyRequestedProgram() noexcept
     {
-        const int program = program_.load(std::memory_order_acquire);
-        if (program >= 0) {
-            if (program != appliedProgram_) synth_.setPatch(darwin::factoryPatches()[program].patch);
-            appliedProgram_ = program;
-            liveVersion_ = 0;
-            return;
+        const int program = requestedProgram_.exchange(-1, std::memory_order_acq_rel);
+        if (program < 0) return;
+        if (!parameters_.tryApply(darwin::Genome::fromPatch(darwin::factoryPatches()[program].patch))) {
+            int empty = -1;
+            requestedProgram_.compare_exchange_strong(empty, program);
         }
+    }
+
+    void updatePatch() noexcept
+    {
+        applyRequestedProgram();
         darwin::Genome snapshot;
-        if (custom_.read(snapshot, liveVersion_)) {
+        if (parameters_.read(snapshot) && (!appliedPatch_ || !(*appliedPatch_ == snapshot))) {
             synth_.setPatch(snapshot.toPatch());
-            appliedProgram_ = -1;
+            appliedPatch_ = snapshot;
         }
     }
 
     static_assert(std::atomic<int>::is_always_lock_free);
     darwin::Synth synth_;
-    darwin::PatchChannel custom_;
-    std::atomic<int> program_ {0};
-    int appliedProgram_ = -2;
-    unsigned liveVersion_ = 0;
+    darwin::Parameters parameters_;
+    std::atomic<int> program_ {0}, requestedProgram_ {-1};
+    std::optional<darwin::Genome> appliedPatch_;
 
 public:
     darwin::Lab lab;

@@ -3,8 +3,6 @@
 #include "../Source/Core/Session.h"
 #include "../Source/Plugin/AudioBridge.h"
 
-#include <atomic>
-#include <thread>
 
 void sessionTest()
 {
@@ -50,22 +48,4 @@ void previewTest()
     player.publish(stale, renderAudition(g, PreviewPlayer::rate));
     player.mix(a.data(), nullptr, static_cast<int>(a.size()));
     require(std::all_of(a.begin(), a.end(), [](float v) { return v == 0; }), "stale preview interrupted the active request");
-
-    PatchChannel patches;
-    const auto one = Genome::fromPatch(factoryPatches()[0].patch);
-    const auto two = Genome::fromPatch(factoryPatches()[5].patch);
-    std::atomic<bool> done {false};
-    std::thread writer([&] {
-        for (int i = 0; i < 4000; ++i) patches.publish(i % 2 == 0 ? one : two);
-        done = true;
-    });
-    bool coherent = true;
-    unsigned version = 0;
-    Genome current;
-    while (!done.load()) {
-        if (patches.read(current, version) && !(current == one) && !(current == two))
-            coherent = false;
-    }
-    writer.join();
-    require(coherent, "audio reader observed torn patch publication");
 }
