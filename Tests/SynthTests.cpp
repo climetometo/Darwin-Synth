@@ -214,6 +214,74 @@ void stability()
     }
 }
 
+void stress()
+{
+    constexpr int block = 127;
+    std::array<float, block> left {}, right {};
+    double largestSwitch = 0;
+    std::int64_t total = 0;
+    for (const int rate : {44100, 48000, 96000, 192000}) {
+        Synth synth, reference;
+        auto patch = cleanPatch(Wave::sine);
+        patch.cutoff = 210;
+        patch.resonance = 2.5f;
+        synth.setPatch(patch);
+        reference.setPatch(patch);
+        synth.prepare(rate);
+        reference.prepare(rate);
+        synth.noteOn(0, 48, 1);
+        reference.noteOn(0, 48, 1);
+        for (int i = 0; i < 48; ++i) {
+            synth.render(left.data(), nullptr, block);
+            reference.render(right.data(), nullptr, block);
+        }
+        patch.waveA = Wave::square;
+        patch.filterMode = darwin::FilterMode::highPass;
+        synth.setPatch(patch);
+        synth.render(left.data(), nullptr, block);
+        reference.render(right.data(), nullptr, block);
+        const auto switchStep = std::abs(left.front() - right.front());
+        largestSwitch = std::max(largestSwitch, static_cast<double>(switchStep));
+        require(switchStep < .006f, "oscillator and filter automation caused an abrupt sample jump");
+
+        patch = darwin::factoryPatches()[1].patch;
+        patch.drive = .61f;
+        patch.delay = .62f;
+        patch.feedback = .66f;
+        patch.fm = .36f;
+        synth.setPatch(patch);
+        for (int i = 0; i < Synth::polyphony; ++i) synth.noteOn(i, 39 + i * 2, .92f);
+        bool valid = true;
+        allocations = 0;
+        trackAllocations = true;
+        for (int i = 0; i < rate * 18 / block; ++i) {
+            if (i % 11 == 0) {
+                patch.waveA = static_cast<Wave>(i % 6);
+                patch.waveB = static_cast<Wave>((i + 1) % 6);
+                patch.filterMode = static_cast<darwin::FilterMode>(i % 3);
+                patch.cutoff = 180.f + float(i % 170) * 70.f;
+                synth.setPatch(patch);
+            }
+            const int channel = i % Synth::polyphony;
+            if (i % 27 == 0) {
+                synth.noteOff(channel, 39 + channel * 2);
+                synth.noteOn(channel, 39 + channel * 2, .88f);
+                synth.pitchWheel(channel, (i * 17) % 16384);
+            }
+            synth.render(left.data(), right.data(), block);
+            for (int j = 0; j < block; ++j)
+                if (!std::isfinite(left[j]) || !std::isfinite(right[j])
+                    || std::abs(left[j]) > .9801f || std::abs(right[j]) > .9801f) valid = false;
+            total += block;
+        }
+        trackAllocations = false;
+        require(valid, "multi-rate soak exceeded output bounds");
+        require(allocations == 0, "heap allocation while automating the synth");
+    }
+    std::cout << "72 seconds of 16-voice automation, " << total
+              << " stereo frames, largest first-sample switch deviation " << largestSwitch << '\n';
+}
+
 void realtime()
 {
     using Clock = std::chrono::steady_clock;
@@ -265,6 +333,7 @@ int main(int argc, char** argv)
         else if (test == "midi") midi();
         else if (test == "stability") stability();
         else if (test == "realtime") realtime();
+        else if (test == "stress") stress();
         else return 2;
         std::cout << test << " passed\n";
     } catch (const std::exception& error) {

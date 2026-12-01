@@ -39,11 +39,43 @@ private:
         float tick(float rate) noexcept;
     };
 
+    // Repeated switches start from the audible blend already in progress.
+    template <std::size_t Count>
+    struct ModeFade {
+        std::array<float, Count> weights {}, start {};
+        std::size_t target = 0;
+        int remaining = 0;
+
+        void reset(std::size_t mode) noexcept
+        {
+            target = mode;
+            remaining = 0;
+            weights.fill(0);
+            weights[target] = 1;
+        }
+
+        void select(std::size_t mode, int duration) noexcept
+        {
+            if (target == mode) return;
+            start = weights;
+            target = mode;
+            remaining = duration;
+        }
+
+        void advance(int duration) noexcept
+        {
+            if (remaining == 0) return;
+            const float oldWeight = static_cast<float>(--remaining) / static_cast<float>(duration);
+            for (std::size_t i = 0; i < Count; ++i) weights[i] = oldWeight * start[i];
+            weights[target] += 1.0f - oldWeight;
+        }
+    };
+
     struct Filter {
         float state1 = 0.0f, state2 = 0.0f;
         float a1 = 1.0f, a2 = 0.0f, a3 = 0.0f, damping = 1.0f;
         void tune(float cutoff, float q, float rate) noexcept;
-        float tick(float input, FilterMode mode) noexcept;
+        float tick(float input, const ModeFade<3>& mode) noexcept;
     };
 
     struct Voice {
@@ -83,11 +115,14 @@ private:
         bool sustain = false;
     };
 
-    float voiceSample(Voice& voice, float vibrato, float lfo, bool tune) noexcept;
+    float blendOscillator(const ModeFade<6>& mode, float phase, float increment, std::uint32_t& noise) const noexcept;
+    float voiceSample(Voice& voice, float vibrato, float lfo, float detune, bool tune) noexcept;
     void release(Voice& voice) noexcept;
 
     Patch target_, current_;
     Effects effects_;
+    ModeFade<6> waveA_, waveB_;
+    ModeFade<3> filterMode_;
     std::array<Voice, polyphony> voices_ {};
     std::array<Channel, 16> channels_ {};
     std::array<float, 16> pitchFactors_ {};
@@ -95,7 +130,7 @@ private:
     std::uint64_t age_ = 0;
     float rate_ = 48000.0f, lfoPhase_ = 0.0f;
     float smoothing_ = 0.0f, stealDecay_ = 0.0f;
-    int filterClock_ = 0;
+    int filterClock_ = 0, discreteFadeSamples_ = 384;
     bool prepared_ = false;
 };
 

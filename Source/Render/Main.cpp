@@ -162,10 +162,11 @@ int main(int argc, char** argv)
     }
     const bool selfTest = command == "--self-test";
     const bool evolution = command == "--population";
+    const bool dna = command == "--factory-dna";
     const bool all = command == "--all" || selfTest;
     const auto found = std::find_if(patches.begin(), patches.end(), [command](const auto& patch) { return patch.id == command; });
-    if (argc != 3 || (!all && !evolution && found == patches.end())) {
-        std::cerr << "Usage: DarwinRender --list | --all <directory> | --population <directory> | <patch-id> <directory>\n";
+    if (argc != 3 || (!all && !evolution && !dna && found == patches.end())) {
+        std::cerr << "Usage: DarwinRender --list | --all <directory> | --population <directory> | --factory-dna <directory> | <patch-id> <directory>\n";
         return 2;
     }
     const auto directory = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]));
@@ -173,6 +174,17 @@ int main(int argc, char** argv)
     if (status.failed()) {
         std::cerr << status.getErrorMessage() << '\n';
         return 1;
+    }
+    if (dna) {
+        for (const auto& factory : patches) {
+            const auto genome = darwin::Genome::fromPatch(factory.patch);
+            const auto json = darwin::genomeJson(genome);
+            const auto file = directory.getChildFile(juce::String(factory.id.data()) + ".json");
+            if (!file.replaceWithText(json)) return 1;
+            const auto restored = darwin::readGenomeJson(file.loadFileAsString());
+            if (!restored || !(*restored == genome)) return 1;
+        }
+        return 0;
     }
     if (evolution) {
         constexpr std::uint64_t seed = 0xDA471A21;

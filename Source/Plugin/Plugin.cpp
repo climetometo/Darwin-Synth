@@ -22,7 +22,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 7.0; }
+    double getTailLengthSeconds() const override { return 24.0; }
 
     bool isBusesLayoutSupported(const BusesLayout& layout) const override
     {

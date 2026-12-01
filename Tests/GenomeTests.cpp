@@ -86,6 +86,37 @@ void evolution()
         require(candidate.genome == a.candidates[0].genome, "full locks edited genes");
 }
 
+void diversity()
+{
+    int screened = 0;
+    float weakest = 1.0f;
+    for (std::uint64_t seed = 910; seed < 922; ++seed) {
+        auto population = initialise(seed);
+        for (int generation = 0; generation < 3; ++generation) {
+            EvolutionSettings edits;
+            edits.strength = generation == 0 ? .22f : .72f;
+            edits.rate = generation == 0 ? .34f : .58f;
+            edits.locks.genes[static_cast<std::size_t>(Gene::gain)] = true;
+            const auto mask = static_cast<std::uint8_t>(generation == 0 ? 0x08 : 0x89);
+            auto children = breed(population, mask, seed + static_cast<std::uint64_t>(generation), edits);
+            require(children.has_value(), "stress lineage could not produce a viable population");
+            float mean = 0;
+            for (int i = 0; i < Population::size; ++i) {
+                const auto& voice = children->candidates[i];
+                require(voice.audio.playable(), "unplayable stress candidate");
+                require(voice.audio.rms * voice.audio.auditionGain() >= .064f, "quiet stress candidate");
+                for (int j = 0; j < i; ++j)
+                    mean += voice.audio.distance(children->candidates[j].audio);
+            }
+            weakest = std::min(weakest, mean / 28.0f);
+            require(mean / 28.0f > .043f, "stress population collapsed to near duplicates");
+            screened += Population::size;
+            population = *children;
+        }
+    }
+    std::cout << screened << " screened stress offspring, weakest mean audio distance " << weakest << '\n';
+}
+
 void quality()
 {
     float closest = 1.0f, worstChildAverage = 1.0f;
@@ -139,6 +170,7 @@ int main(int argc, char** argv)
         if (test == "schema") schema();
         else if (test == "evolution") evolution();
         else if (test == "quality") quality();
+        else if (test == "diversity") diversity();
         else if (test == "session") sessionTest();
         else if (test == "preview") previewTest();
         else return 2;

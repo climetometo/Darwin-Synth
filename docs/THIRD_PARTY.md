@@ -12,3 +12,7 @@
 Phase 1 工厂音色参数、乐句与界面由工程生成。运行时无需采样、外部字体、商业插件代码或付费服务。Windows 目标使用系统音频后端。FLAC、Ogg Vorbis 和浏览器组件已关闭。
 
 DARWIN 工程的发布许可待维护者确认。以 JUCE 开源授权发布组合产物时，需要遵守 AGPL-3.0 对应源码与许可义务。VST 3 SDK 的 MIT 许可保留其声明后可与该路径共用。发布前还需按实际构建开关复核内嵌组件完整清单、二进制许可声明、Windows 运行库分发方式，以及项目名称和素材。当前仓库保留这些上游许可说明，不指定项目自身许可证。
+
+Windows Release 使用 MSVC 动态运行库。归档包含上表所列 JUCE 和内嵌组件的许可文本。MSVC 运行库由系统安装和更新，归档未捆绑运行库安装器。[Microsoft 分发说明](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
+
+本地验收工具 pluginval v1.0.4 在项目之外独立执行。归档运行无需 pluginval。

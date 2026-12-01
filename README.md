@@ -1,34 +1,29 @@
 # Darwin Synth
 
-Darwin Synth 是一个面向音乐制作的复音软件合成器。项目计划让用户通过试听、选择、交叉和变异来进化音色。Phase 1 提供合成引擎、离线 WAV 渲染器、工厂音色和 Windows x64 的 Standalone / VST3 初版。
+Darwin Synth 是一款 Windows x64 进化式复音合成器，提供 VST3 和 Standalone。用同一个 MIDI 乐句比较八个候选，选择父代并保留关键基因，然后继续繁殖，或从任何历史节点建立分支。喜欢的音色可以直接用于 MIDI 演奏、复制到收藏或以 DNA JSON 分享。
 
-## 试听
+- 16 复音，双振荡器、FM、滤波包络、LFO、合唱、延迟与混响。
+- 真实渲染的响度、频带分布和动态轮廓用于筛选。候选卡显示实际试听波形。
+- 30 个宿主参数、可复现的进化种子、可锁基因及版本化工程状态。
+- 六个原创工厂音色，离线 48 kHz / 24-bit WAV 渲染。运行无需联网。
 
-运行 Standalone，选择工厂音色，然后发送 MIDI 或点击 **Audition chord** 播放 C 大调和弦。再次点击可松开和弦。也可以用 `DarwinRender --all out/phase1-audio` 离线生成六个音乐片段。WAV 为 48 kHz、24-bit PCM、双声道。音色和乐句均由工程生成，无需采样素材或联网服务。
+## 开始
 
-| 音色 | 听感 |
-| --- | --- |
-| Acid Bass | 带次低音和高共振滤波扫频的低音序列 |
-| Drift Pad | 双锯齿失谐、慢起音和立体声合唱铺底 |
-| Glass Keys | 三角波和方波叠加的分解和弦 |
-| Orbit Bells | 非整数比例 FM、交叉延迟与混响 |
-| Pulse Lead | 窄脉冲、带通和颤音主奏 |
-| Ion Air | 噪声、三角波及高通调制纹理 |
+Standalone 运行后可点 **Play live**。在 VST3 宿主中把 Darwin Synth 添加为乐器、发送 MIDI，或从候选卡试听。[用户手册](docs/USER_GUIDE.md)
 
-## 开发
-
-Windows x64 需要 Visual Studio 2022 的 C++ 桌面开发组件、Windows SDK 及 CMake 3.22 或更新版本。首次配置可自动获取固定版本 JUCE。已有本地 JUCE 源码时可全程离线构建。详细命令见[构建指南](docs/BUILD.md)。
-
-```powershell
+~~~powershell
 cmake --preset windows-x64
 cmake --build --preset windows-release
 ctest --preset windows-release
-```
+~~~
 
-- [Phase 1 验证记录](docs/PHASE1.md)
+Windows 构建需要 Visual Studio 2022 的 C++ 桌面工作负载、Windows SDK 和 CMake 3.22+。默认锁定 JUCE 版本并核验下载内容，也可通过 `DARWIN_JUCE_SOURCE_DIR` 离线构建。[构建与本地打包指南](docs/BUILD.md)
+
+## 开发与发布
+
+- [发布说明](docs/RELEASE_NOTES.md)与[验收记录](docs/PHASE6.md)
 - [架构与实时约束](docs/ARCHITECTURE.md)
-- [项目路线图](docs/ROADMAP.md)
-- [变更记录](CHANGELOG.md)
-- [依赖许可与发布状态](docs/THIRD_PARTY.md)
+- [项目路线图](docs/ROADMAP.md)、[变更记录](CHANGELOG.md)与[恢复记录](docs/DEVELOPMENT.md)
+- [依赖许可及分发状态](docs/THIRD_PARTY.md)
 
-项目自身的发布许可证待确认。
+当前版本为本地发布候选 0.9.0-rc1。项目发布许可证待维护者确认。

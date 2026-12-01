@@ -38,3 +38,13 @@ cmake -S . -B build/core -G 'Visual Studio 17 2022' -A x64 -DDARWIN_BUILD_AUDIO_
 cmake --build build/core --config Release
 ctest --test-dir build/core -C Release --output-on-failure
 ```
+
+## 本地发布候选
+
+提交已验证的源码后，从仓库根目录运行以下脚本。输出包含源码 ZIP、Windows x64 ZIP 及展开的二进制目录。构建目录默认读取 `build/windows-x64`，可用 `-BuildDir` 指定其他已验证的 Release 构建。
+
+~~~powershell
+.\tools\package-windows.ps1
+~~~
+
+脚本生成并检查六个工厂 DNA、六个工厂 WAV 与 16 个进化 WAV 和对应 DNA，复制依赖许可文本并生成 SHA-256 清单。已存在的同名输出应保留，重复归档时可指定新的 `-OutputDir`。

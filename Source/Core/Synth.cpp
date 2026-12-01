@@ -139,16 +139,19 @@ void Synth::Filter::tune(float cutoff, float q, float rate) noexcept
     a3 = g * a2;
 }
 
-float Synth::Filter::tick(float input, FilterMode mode) noexcept
+float Synth::Filter::tick(float input, const ModeFade<3>& mode) noexcept
 {
     const float v3 = input - state2;
     const float band = a1 * state1 + a2 * v3;
     const float low = state2 + a2 * state1 + a3 * v3;
     state1 = flushTiny(2.0f * band - state1);
     state2 = flushTiny(2.0f * low - state2);
-    if (mode == FilterMode::highPass) return input - damping * band - low;
-    if (mode == FilterMode::bandPass) return band;
-    return low;
+    if (mode.remaining == 0) {
+        if (mode.target == static_cast<std::size_t>(FilterMode::highPass)) return input - damping * band - low;
+        if (mode.target == static_cast<std::size_t>(FilterMode::bandPass)) return band;
+        return low;
+    }
+    return mode.weights[0] * low + mode.weights[1] * (input - damping * band - low) + mode.weights[2] * band;
 }
 
 void Synth::DelayLine::prepare(std::size_t samples)
@@ -234,6 +237,7 @@ std::array<float, 2> Synth::Effects::tick(float input, const Patch& p, float rat
 void Synth::prepare(double sampleRate, std::uint32_t seed)
 {
     rate_ = static_cast<float>(std::isfinite(sampleRate) ? std::clamp(sampleRate, 8000.0, 192000.0) : 48000.0);
+    discreteFadeSamples_ = static_cast<int>(rate_ * .008f);
     seed_ = seed == 0 ? defaultSeed : seed;
     smoothing_ = 1.0f - std::exp(-1.0f / (0.012f * rate_));
     stealDecay_ = std::exp(-1.0f / (0.0015f * rate_));
@@ -248,6 +252,9 @@ void Synth::reset() noexcept
     channels_ = {};
     pitchFactors_.fill(1.0f);
     current_ = target_;
+    waveA_.reset(static_cast<std::size_t>(target_.waveA));
+    waveB_.reset(static_cast<std::size_t>(target_.waveB));
+    filterMode_.reset(static_cast<std::size_t>(target_.filterMode));
     effects_.reset();
     rng_ = seed_;
     age_ = 0;
@@ -258,9 +265,9 @@ void Synth::reset() noexcept
 void Synth::setPatch(Patch patch) noexcept
 {
     target_ = validated(patch);
-    current_.waveA = target_.waveA;
-    current_.waveB = target_.waveB;
-    current_.filterMode = target_.filterMode;
+    waveA_.select(static_cast<std::size_t>(target_.waveA), discreteFadeSamples_);
+    waveB_.select(static_cast<std::size_t>(target_.waveB), discreteFadeSamples_);
+    filterMode_.select(static_cast<std::size_t>(target_.filterMode), discreteFadeSamples_);
 }
 
 void Synth::noteOn(int channel, int note, float velocity) noexcept
@@ -337,16 +344,28 @@ void Synth::controlChange(int channel, int controller, int value) noexcept
     }
 }
 
-float Synth::voiceSample(Voice& v, float vibrato, float lfo, bool tune) noexcept
+float Synth::blendOscillator(const ModeFade<6>& mode, float phase, float increment, std::uint32_t& noise) const noexcept
+{
+    if (mode.remaining == 0)
+        return oscillator(static_cast<Wave>(mode.target), phase, increment, current_.pulseWidth, noise);
+    float output = 0;
+    for (std::size_t i = 0; i < mode.weights.size(); ++i)
+        if (mode.weights[i] > 0) output += mode.weights[i] * oscillator(static_cast<Wave>(i), phase, increment,
+                                                                        current_.pulseWidth, noise);
+    return output;
+}
+
+float Synth::voiceSample(Voice& v, float vibrato, float lfo, float detune, bool tune) noexcept
 {
     const float envelope = v.amp.tick(rate_);
     const float filterEnvelope = v.tone.tick(rate_);
     const float base = v.frequency * pitchFactors_[v.channel] * vibrato / rate_;
-    const float incrementB = base * current_.ratioB * std::exp2(current_.detuneCents / 1200.0f);
-    const float fm = sine(v.phaseB) * current_.fm * std::clamp((0.45f - incrementB) / 0.09f, 0.0f, 1.0f);
+    const float incrementB = base * current_.ratioB * detune;
+    const float fm = current_.fm > 0.0f
+        ? sine(v.phaseB) * current_.fm * std::clamp((0.45f - incrementB) / 0.09f, 0.0f, 1.0f) : 0.0f;
     const float incrementA = base * current_.ratioA * (1.0f + fm);
-    const float a = oscillator(current_.waveA, v.phaseA, incrementA, current_.pulseWidth, v.noise);
-    const float b = oscillator(current_.waveB, v.phaseB, incrementB, current_.pulseWidth, v.noise);
+    const float a = blendOscillator(waveA_, v.phaseA, incrementA, v.noise);
+    const float b = blendOscillator(waveB_, v.phaseB, incrementB, v.noise);
     v.phaseA = wrap(v.phaseA + incrementA);
     v.phaseB = wrap(v.phaseB + incrementB);
 
@@ -355,7 +374,7 @@ float Synth::voiceSample(Voice& v, float vibrato, float lfo, bool tune) noexcept
         v.filter.tune(current_.cutoff * std::exp2(octaves), current_.resonance, rate_);
     }
     const float dry = a + current_.mix * (b - a);
-    v.last = v.filter.tick(dry, current_.filterMode) * envelope * v.velocity * voiceGain + v.fade;
+    v.last = v.filter.tick(dry, filterMode_) * envelope * v.velocity * voiceGain + v.fade;
     v.fade = flushTiny(v.fade * stealDecay_);
     return v.last;
 }
@@ -382,9 +401,13 @@ void Synth::render(float* left, float* right, int samples) noexcept
         const float lfo = sine(lfoPhase_);
         lfoPhase_ = wrap(lfoPhase_ + current_.lfoHz / rate_);
         const float vibrato = std::exp2(current_.vibratoCents * lfo / 1200.0f);
+        const float detune = std::exp2(current_.detuneCents / 1200.0f);
+        waveA_.advance(discreteFadeSamples_);
+        waveB_.advance(discreteFadeSamples_);
+        filterMode_.advance(discreteFadeSamples_);
         float mono = 0.0f;
         for (auto& voice : voices_) {
-            if (voice.active()) mono += voiceSample(voice, vibrato, lfo, filterClock_ == 0);
+            if (voice.active()) mono += voiceSample(voice, vibrato, lfo, detune, filterClock_ == 0);
         }
         filterClock_ = (filterClock_ + 1) & 7;
         const auto stereo = effects_.tick(mono, current_, rate_);
