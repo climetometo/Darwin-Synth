@@ -1,5 +1,6 @@
 #include "Genome.h"
 #include "ProjectTests.h"
+#include "EditorTests.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -59,6 +60,12 @@ int main(int argc, char** argv)
     try {
         const juce::ScopedJuceInitialiser_GUI gui;
         const std::unique_ptr<juce::AudioProcessor> first(createPluginFilter());
+        if (argc >= 2 && std::string_view(argv[1]) == "editor") {
+            const auto capture = argc >= 3
+                ? juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]))
+                : juce::File{};
+            return verifyEditor(*first, capture) ? 0 : 1;
+        }
         const std::unique_ptr<juce::AudioProcessor> again(createPluginFilter());
         require(first->getParameters().size() == darwin::geneCount, "missing host parameters");
         for (const auto& spec : darwin::geneSpecs())

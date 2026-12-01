@@ -1,5 +1,6 @@
 #include "Synth.h"
 #include "Lab.h"
+#include "LabStyle.h"
 #include "Parameters.h"
 #include "ProjectState.h"
 #include "../Shared/GenomeJson.h"

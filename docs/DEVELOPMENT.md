@@ -4,8 +4,8 @@
 
 ## 验证入口
 
-用 Visual Studio 随附的 CMake 运行 `cmake --preset windows-x64`、`cmake --build --preset windows-release`、`ctest --preset windows-release -V`。本机已有 JUCE 缓存和 pluginval，均在忽略的 `build/` 内。发布候选需重新运行所有测试、pluginval 和发布复核。
+用 Visual Studio 随附的 CMake 运行 `cmake --preset windows-x64`、`cmake --build --preset windows-release`、`ctest --preset windows-release -V`。本机已有 JUCE 缓存和 pluginval，均在忽略的 `build/` 内。
 
 ## 接续点
 
-Phase 2/3 已实现 DNA、进化筛选、候选试听、历史分支、收藏、导入导出。Phase 4 已实现 30 个宿主参数、完整工程保存恢复与 Phase 1 状态迁移，13 项 CTest 和 pluginval 8 级通过。FL Studio 内验收所需的默认 VST3 目录需要管理员写入。接下来实现真实波形、可导航分支图、正式品牌界面与参数控件，然后做压力测试和本地发布归档。
+Phase 2–5 已完成 DNA 和进化核心、八候选互动、独立试听、收藏、JSON、宿主参数、版本化工程状态和正式窗口。离屏验收可在 Release 下运行 `DarwinHostTests editor out/phase5/darwin-synth.png`。Phase 6 从 DSP 切换平滑、长时与遗传压力测试、发布 README、手册、依赖与路径核查、可复现 Windows 归档继续。FL Studio 内的最终验收需要有写入系统 VST3 目录的权限。

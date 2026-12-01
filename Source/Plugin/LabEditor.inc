@@ -1,7 +1,10 @@
+namespace ui = darwin::ui;
+
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
     explicit Editor(Processor& processor) : AudioProcessorEditor(processor), processor_(processor)
     {
+        setLookAndFeel(&look_);
         for (int i = 0; i < processor_.getNumPrograms(); ++i)
             factory_.addItem(processor_.getProgramName(i), i + 1);
         factory_.setTextWhenNothingSelected("Factory presets");
@@ -31,15 +34,42 @@ public:
             if (!lab().busy() && lab().session.visit(generation)) attachGeneration();
         };
         favourites_.setTextWhenNothingSelected("Saved sounds");
-        for (auto* component : std::array<juce::Component*, 21> {
+        favourites_.onChange = [this] { updateLibraryButtons(); };
+        for (auto* component : std::array<juce::Component*, 22> {
                  &factory_, &seed_, &strength_, &rate_, &genes_, &lock_, &history_, &favourites_,
                  &initialise_, &evolve_, &stop_, &loadFavourite_, &hearFavourite_, &removeFavourite_,
-                 &import_, &export_, &status_, &seedLabel_, &mutationLabel_, &locksLabel_, &libraryLabel_})
+                 &import_, &export_, &status_, &seedLabel_, &mutationLabel_, &libraryLabel_, &playLive_, &treeView_})
             addAndMakeVisible(*component);
 
         initialise_.onClick = [this] { generate(true); };
         evolve_.onClick = [this] { generate(false); };
         stop_.onClick = [this] { lab().stop(); };
+        playLive_.onClick = [this] { lab().audition(processor_.liveGenome()); };
+        evolve_.setColour(juce::TextButton::buttonColourId, ui::amber);
+        evolve_.setColour(juce::TextButton::textColourOffId, ui::background);
+        treeView_.setViewedComponent(&tree_, false);
+        treeView_.setScrollBarThickness(7);
+        tree_.onVisit = [this](int index) {
+            const std::lock_guard lock(lab().control);
+            if (!lab().busy() && lab().session.visit(index)) attachGeneration();
+        };
+        for (std::size_t i = 0; i < liveGenes_.size(); ++i) {
+            const auto gene = liveGenes_[i];
+            const auto& spec = darwin::geneSpecs()[static_cast<std::size_t>(gene)];
+            auto& knob = knobs_[i];
+            knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 20);
+            knob.setTitle(spec.name);
+            knob.setTooltip(spec.name);
+            knob.setNumDecimalPlacesToDisplay(spec.maximum > 1000 ? 1 : 3);
+            knob.setDoubleClickReturnValue(true, darwin::Genome::fromPatch({}).get(gene));
+            knobNames_[i].setText(spec.name, juce::dontSendNotification);
+            knobNames_[i].setJustificationType(juce::Justification::centred);
+            knobNames_[i].setFont(ui::font(11, true));
+            addAndMakeVisible(knob);
+            addAndMakeVisible(knobNames_[i]);
+            attachments_[i] = std::make_unique<juce::SliderParameterAttachment>(processor_.geneParameter(gene), knob);
+        }
         loadFavourite_.onClick = [this] {
             if (const auto entry = favourite()) {
                 processor_.useGenome(entry->genome);
@@ -56,11 +86,11 @@ public:
 
         for (int i = 0; i < darwin::Population::size; ++i) {
             auto& card = cards_[i];
-            card.name.setColour(juce::Label::textColourId, juce::Colour(0xff9be6d3));
+            card.name.setFont(ui::font(15, true));
             for (auto* component : std::array<juce::Component*, 5> {&card.name, &card.play, &card.parent, &card.use, &card.save})
                 addAndMakeVisible(*component);
             card.play.onClick = [this, i] { if (const auto entry = candidate(i)) lab().audition(entry->genome); };
-            card.parent.onClick = [this] { syncButtons(); };
+            card.parent.onClick = [this] { syncButtons(); repaint(); };
             card.use.onClick = [this, i] {
                 if (const auto entry = candidate(i)) {
                     processor_.useGenome(entry->genome);
@@ -69,61 +99,117 @@ public:
             };
             card.save.onClick = [this, i] { save(i); };
         }
-        setSize(920, 570);
+        setResizable(true, true);
+        setResizeLimits(1000, 670, 1500, 980);
+        setSize(1170, 750);
         const std::lock_guard lock(lab().control);
         attachGeneration();
         updateFavourites();
+        restoreControls();
         if (lab().session.current() == nullptr && !lab().busy()) generate(true);
         startTimerHz(20);
     }
 
-    ~Editor() override { lab().stop(); }
+    ~Editor() override { lab().stop(); setLookAndFeel(nullptr); }
 
-    void paint(juce::Graphics& graphics) override
+    void paint(juce::Graphics& g) override
     {
-        graphics.fillAll(juce::Colour(0xff111a20));
-        graphics.setColour(juce::Colour(0xff9be6d3));
-        graphics.setFont(juce::FontOptions(28.0f, juce::Font::bold));
-        graphics.drawText("Darwin Synth", 23, 14, 250, 42, juce::Justification::centredLeft);
-        graphics.setColour(juce::Colour(0xff1c2a33));
-        for (const auto& card : cards_) graphics.fillRoundedRectangle(card.bounds.toFloat(), 8.0f);
+        const auto outer = getLocalBounds().toFloat();
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff162522), outer.getTopLeft(),
+                                               ui::background, outer.getBottomRight(), false));
+        g.fillAll();
+        g.setColour(ui::teal);
+        juce::Path emblem;
+        emblem.startNewSubPath(26, 54);
+        emblem.cubicTo(27, 39, 52, 44, 52, 24);
+        emblem.startNewSubPath(26, 24);
+        emblem.cubicTo(27, 39, 52, 34, 52, 54);
+        g.strokePath(emblem, juce::PathStrokeType(2, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        for (const int y : {29, 39, 49}) g.drawHorizontalLine(y, 31, 47);
+        g.setColour(ui::text);
+        g.setFont(ui::font(29, true));
+        g.drawText("Darwin Synth", 65, 15, 250, 46, juce::Justification::centredLeft);
+        ui::surface(g, ancestry_.toFloat(), ui::panel);
+        ui::surface(g, library_.toFloat(), ui::panel);
+        ui::surface(g, live_.toFloat(), ui::panel);
+
+        g.setFont(ui::font(13, true));
+        g.setColour(ui::muted);
+        g.drawText("LINEAGE", ancestry_.withHeight(35).reduced(14, 0), juce::Justification::centredLeft);
+        g.drawText("LIVE INSTRUMENT", live_.withHeight(29).reduced(14, 0), juce::Justification::centredLeft);
+        for (int i = 0; i < static_cast<int>(cards_.size()); ++i) {
+            const auto& card = cards_[i];
+            const bool selected = card.parent.getToggleState();
+            ui::surface(g, card.bounds.toFloat(), selected ? ui::raised.brighter(.16f) : ui::panel,
+                        selected ? ui::teal : ui::border);
+            const auto graph = card.graph.toFloat();
+            g.setColour(ui::background.withAlpha(.9f));
+            g.fillRoundedRectangle(graph, 5);
+            g.setColour(ui::border);
+            g.drawLine(graph.getX() + 6, graph.getCentreY(), graph.getRight() - 6, graph.getCentreY());
+            if (!wavesVisible_) continue;
+            g.setColour(selected ? ui::teal : ui::teal.withAlpha(.72f));
+            const auto& waveform = waves_[i];
+            for (std::size_t j = 0; j < waveform.size(); ++j) {
+                const auto x = graph.getX() + 6 + (graph.getWidth() - 12) * float(j) / float(waveform.size() - 1);
+                const auto half = graph.getHeight() * .42f;
+                g.drawLine(x, graph.getCentreY() - half * waveform[j][1],
+                           x, graph.getCentreY() - half * waveform[j][0], 1.0f);
+            }
+        }
     }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced(22);
-        auto top = area.removeFromTop(43);
-        top.removeFromLeft(254);
-        factory_.setBounds(top.removeFromLeft(165).withHeight(30));
-        top.removeFromLeft(12);
-        history_.setBounds(top.removeFromLeft(200).withHeight(30));
-        top.removeFromLeft(12);
-        stop_.setBounds(top.removeFromLeft(120).withHeight(30));
+        auto area = getLocalBounds().reduced(22, 16);
+        auto top = area.removeFromTop(49);
+        top.removeFromLeft(268);
+        stop_.setBounds(top.removeFromRight(106).reduced(3, 7));
+        playLive_.setBounds(top.removeFromRight(105).reduced(3, 7));
+        factory_.setBounds(top.removeFromRight(168).reduced(3, 7));
+        history_.setBounds(top.removeFromRight(165).reduced(3, 7));
+        area.removeFromTop(4);
 
-        auto settings = area.removeFromTop(85);
-        auto first = settings.removeFromTop(38);
-        seedLabel_.setBounds(first.removeFromLeft(52));
-        seed_.setBounds(first.removeFromLeft(150).reduced(2, 3));
-        initialise_.setBounds(first.removeFromLeft(116).reduced(3, 3));
-        evolve_.setBounds(first.removeFromRight(152).reduced(3, 3));
-        mutationLabel_.setBounds(first.removeFromLeft(99));
-        strength_.setBounds(first.removeFromLeft(first.getWidth() / 2).reduced(2, 3));
-        rate_.setBounds(first.reduced(2, 3));
-        auto lockRow = settings.removeFromTop(36);
-        locksLabel_.setBounds(lockRow.removeFromLeft(120));
-        genes_.setBounds(lockRow.removeFromLeft(180).reduced(3, 3));
-        lock_.setBounds(lockRow.removeFromLeft(115).reduced(3, 3));
-        import_.setBounds(lockRow.removeFromRight(110).reduced(3, 3));
-        export_.setBounds(lockRow.removeFromRight(110).reduced(3, 3));
+        status_.setBounds(area.removeFromBottom(28).reduced(1, 0));
+        auto side = area.removeFromRight(257);
+        area.removeFromRight(14);
+        library_ = side.removeFromBottom(165);
+        side.removeFromBottom(12);
+        ancestry_ = side;
+        treeView_.setBounds(ancestry_.withTrimmedTop(34).reduced(10, 5));
+        auto libraryContents = library_.reduced(13, 10);
+        libraryLabel_.setBounds(libraryContents.removeFromTop(29));
+        favourites_.setBounds(libraryContents.removeFromTop(33));
+        auto actions = libraryContents.removeFromTop(39).reduced(0, 5);
+        hearFavourite_.setBounds(actions.removeFromLeft(actions.getWidth() / 3).reduced(1, 0));
+        loadFavourite_.setBounds(actions.removeFromLeft(actions.getWidth() / 2).reduced(1, 0));
+        removeFavourite_.setBounds(actions.reduced(1, 0));
+        actions = libraryContents.removeFromTop(33);
+        import_.setBounds(actions.removeFromLeft(actions.getWidth() / 2).reduced(1, 0));
+        export_.setBounds(actions.reduced(1, 0));
 
-        auto bottom = area.removeFromBottom(84);
-        auto library = bottom.removeFromTop(38);
-        libraryLabel_.setBounds(library.removeFromLeft(94));
-        favourites_.setBounds(library.removeFromLeft(240).reduced(3, 3));
-        hearFavourite_.setBounds(library.removeFromLeft(92).reduced(3, 3));
-        loadFavourite_.setBounds(library.removeFromLeft(92).reduced(3, 3));
-        removeFavourite_.setBounds(library.removeFromLeft(90).reduced(3, 3));
-        status_.setBounds(bottom);
+        auto evolution = area.removeFromTop(41);
+        seedLabel_.setBounds(evolution.removeFromLeft(40));
+        seed_.setBounds(evolution.removeFromLeft(134).reduced(3, 4));
+        initialise_.setBounds(evolution.removeFromLeft(132).reduced(3, 4));
+        evolve_.setBounds(evolution.removeFromRight(114).reduced(3, 4));
+        genes_.setBounds(evolution.removeFromLeft(std::min(176, evolution.getWidth() - 80)).reduced(3, 4));
+        lock_.setBounds(evolution.removeFromLeft(80).reduced(3, 4));
+
+        auto tuning = area.removeFromTop(40);
+        mutationLabel_.setBounds(tuning.removeFromLeft(136));
+        strength_.setBounds(tuning.removeFromLeft(tuning.getWidth() / 2).reduced(5, 1));
+        rate_.setBounds(tuning.reduced(5, 1));
+        area.removeFromTop(4);
+
+        live_ = area.removeFromBottom(133);
+        area.removeFromBottom(13);
+        auto knobs = live_.withTrimmedTop(28).reduced(10, 4);
+        for (std::size_t i = 0; i < liveGenes_.size(); ++i) {
+            auto cell = knobs.removeFromLeft(knobs.getWidth() / static_cast<int>(liveGenes_.size() - i));
+            knobNames_[i].setBounds(cell.removeFromTop(16));
+            knobs_[i].setBounds(cell.reduced(1, 0));
+        }
 
         const int height = area.getHeight() / 2;
         for (int row = 0; row < 2; ++row) {
@@ -131,22 +217,25 @@ public:
             const int width = rowArea.getWidth() / 4;
             for (int col = 0; col < 4; ++col) {
                 auto& card = cards_[row * 4 + col];
-                card.bounds = rowArea.removeFromLeft(width).reduced(4);
-                auto bounds = card.bounds.reduced(10);
-                card.name.setBounds(bounds.removeFromTop(53));
-                bounds.removeFromTop(9);
-                auto actions = bounds.removeFromTop(34);
-                card.play.setBounds(actions.removeFromLeft(actions.getWidth() / 2).reduced(1));
-                card.parent.setBounds(actions.reduced(1));
-                card.use.setBounds(bounds.removeFromLeft(bounds.getWidth() / 2).withHeight(34).reduced(1));
-                card.save.setBounds(bounds.withHeight(34).reduced(1));
+                card.bounds = rowArea.removeFromLeft(width).reduced(3, 3);
+                auto bounds = card.bounds.reduced(9, 7);
+                card.name.setBounds(bounds.removeFromTop(27));
+                auto second = bounds.removeFromBottom(25);
+                auto first = bounds.removeFromBottom(25);
+                card.graph = bounds.reduced(0, 4);
+                card.play.setBounds(first.removeFromLeft(first.getWidth() / 2).reduced(1, 0));
+                card.parent.setBounds(first.reduced(1, 0));
+                card.use.setBounds(second.removeFromLeft(second.getWidth() / 2).reduced(1, 0));
+                card.save.setBounds(second.reduced(1, 0));
             }
         }
+        const std::lock_guard lock(lab().control);
+        tree_.rebuild(lab().session, treeView_.getWidth() - 6);
     }
 
 private:
     struct Card {
-        juce::Rectangle<int> bounds;
+        juce::Rectangle<int> bounds, graph;
         juce::Label name;
         juce::TextButton play {"Play"}, use {"Use"}, save {"Save"};
         juce::ToggleButton parent {"Parent"};
@@ -217,19 +306,24 @@ private:
         history_.clear(juce::dontSendNotification);
         for (int i = 0; i < static_cast<int>(session.history().size()); ++i) {
             const auto& entry = session.history()[i];
-            const auto origin = entry.parent < 0 ? " · root" : " ← G" + juce::String(entry.parent + 1);
+            const auto origin = entry.parent < 0 ? " / Root" : " from G" + juce::String(entry.parent + 1);
             history_.addItem("G" + juce::String(i + 1) + origin, i + 1);
         }
         history_.setSelectedId(session.cursor() + 1, juce::dontSendNotification);
+        tree_.rebuild(session, treeView_.getWidth() - 6);
+        const auto scroll = std::max(0, tree_.currentRow() - treeView_.getHeight() / 2);
+        treeView_.setViewPosition(treeView_.getViewPositionX(), scroll);
+        ++wantWaves_;
+        wavesVisible_ = false;
         for (int i = 0; i < darwin::Population::size; ++i) {
             auto& card = cards_[i];
             card.parent.setToggleState(false, juce::dontSendNotification);
             const auto entry = candidate(i);
-            juce::String name = "Candidate " + juce::String(i + 1);
+            juce::String name = "Voice " + juce::String(i + 1);
             if (entry) {
                 if (entry->elite) name += " · Elite";
                 if (entry->parents != 0) {
-                    name += "\nParents";
+                    name += "  /";
                     for (int p = 0; p < darwin::Population::size; ++p)
                         if ((entry->parents & (1U << p)) != 0) name += " " + juce::String(p + 1);
                 }
@@ -246,6 +340,7 @@ private:
         initialise_.setEnabled(!lab().busy());
         evolve_.setEnabled(!lab().busy() && selectedParents() != 0);
         history_.setEnabled(!lab().busy() && lab().session.current() != nullptr);
+        tree_.navigating = history_.isEnabled();
         for (auto& card : cards_)
             for (auto* control : std::array<juce::Button*, 4> {&card.play, &card.parent, &card.use, &card.save})
                 control->setEnabled(lab().session.current() != nullptr);
@@ -270,6 +365,15 @@ private:
         int item = 0;
         for (const auto& entry : lab().session.favourites()) favourites_.addItem(entry.label, ++item);
         if (item > 0) favourites_.setSelectedId(item, juce::dontSendNotification);
+        updateLibraryButtons();
+    }
+
+    void updateLibraryButtons()
+    {
+        const bool selected = favourites_.getSelectedId() > 0;
+        hearFavourite_.setEnabled(selected);
+        loadFavourite_.setEnabled(selected);
+        removeFavourite_.setEnabled(selected);
     }
 
     void exchangeDna(bool writing)
@@ -314,8 +418,10 @@ private:
             displayedRevision_ = lab().revision;
             attachGeneration();
             updateFavourites();
+            restoreControls();
             report("Project state restored.");
         }
+        updateWaveforms();
         const bool wasBusy = lab().busy();
         switch (lab().poll()) {
             case darwin::Lab::Poll::added:
@@ -334,18 +440,73 @@ private:
         }
     }
 
+    void restoreControls()
+    {
+        if (const auto* generation = lab().session.current()) {
+            strength_.setValue(generation->settings.strength, juce::dontSendNotification);
+            rate_.setValue(generation->settings.rate, juce::dontSendNotification);
+            locks_ = generation->settings.locks;
+            lock_.setToggleState(locked(), juce::dontSendNotification);
+            seed_.setText(juce::String::toHexString(static_cast<juce::int64>(generation->seed + 1)),
+                          juce::dontSendNotification);
+        }
+    }
+
+    void updateWaveforms()
+    {
+        if (wavework_.valid()) {
+            if (wavework_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+            try {
+                auto result = wavework_.get();
+                if (queuedWaves_ == wantWaves_) {
+                    waves_ = std::move(result);
+                    wavesVisible_ = true;
+                    repaint();
+                }
+            } catch (const std::exception&) {
+                report("Unable to render waveforms.");
+            }
+        }
+        if (queuedWaves_ == wantWaves_) return;
+        const auto* generation = lab().session.current();
+        if (generation == nullptr) return;
+        std::array<darwin::Genome, darwin::Population::size> genomes;
+        for (int i = 0; i < darwin::Population::size; ++i) genomes[i] = generation->population.candidates[i].genome;
+        queuedWaves_ = wantWaves_;
+        wavework_ = std::async(std::launch::async, [genomes] {
+            WaveBank result;
+            for (int i = 0; i < darwin::Population::size; ++i)
+                result[i] = darwin::summariseWaveform(darwin::renderAudition(genomes[i], 24000));
+            return result;
+        });
+    }
+
+    using WaveBank = std::array<darwin::Waveform, darwin::Population::size>;
     Processor& processor_;
+    ui::LabStyle look_;
     unsigned displayedRevision_ = 0;
     std::array<Card, darwin::Population::size> cards_;
     juce::ComboBox factory_, history_, favourites_, genes_;
     juce::TextEditor seed_;
     juce::Slider strength_, rate_;
     darwin::Locks locks_;
-    juce::ToggleButton lock_ {"Locked"};
-    juce::TextButton initialise_ {"New population"}, evolve_ {"Evolve"}, stop_ {"Stop preview"};
+    juce::ToggleButton lock_ {"Lock gene"};
+    juce::TextButton initialise_ {"New population"}, evolve_ {"Evolve"}, stop_ {"Stop preview"}, playLive_ {"Play live"};
     juce::TextButton loadFavourite_ {"Use"}, hearFavourite_ {"Play"}, removeFavourite_ {"Remove"};
-    juce::TextButton import_ {"Import DNA"}, export_ {"Export live DNA"};
-    juce::Label status_, seedLabel_ {"", "Seed"}, mutationLabel_ {"", "Strength / rate"};
-    juce::Label locksLabel_ {"", "Parameter lock"}, libraryLabel_ {"", "Favourites"};
+    juce::TextButton import_ {"Import DNA"}, export_ {"Export DNA"};
+    juce::Label status_, seedLabel_ {"", "Seed"}, mutationLabel_ {"", "Strength / Rate"};
+    juce::Label libraryLabel_ {"", "SAVED SOUNDS"};
+    ui::LineageCanvas tree_;
+    juce::Viewport treeView_;
+    juce::Rectangle<int> ancestry_, library_, live_;
+    static constexpr std::array liveGenes_ {darwin::Gene::cutoff, darwin::Gene::resonance, darwin::Gene::filterDepth,
+        darwin::Gene::attack, darwin::Gene::release, darwin::Gene::fm, darwin::Gene::chorus, darwin::Gene::gain};
+    std::array<juce::Slider, liveGenes_.size()> knobs_;
+    std::array<juce::Label, liveGenes_.size()> knobNames_;
+    std::array<std::unique_ptr<juce::SliderParameterAttachment>, liveGenes_.size()> attachments_;
+    WaveBank waves_ {};
+    unsigned wantWaves_ = 0, queuedWaves_ = 0;
+    bool wavesVisible_ = false;
+    std::future<WaveBank> wavework_;
     std::unique_ptr<juce::FileChooser> chooser_;
 };

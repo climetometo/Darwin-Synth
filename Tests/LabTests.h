@@ -2,6 +2,7 @@
 
 #include "../Source/Core/Session.h"
 #include "../Source/Plugin/AudioBridge.h"
+#include "../Source/Plugin/Waveform.h"
 
 
 void sessionTest()
@@ -32,6 +33,13 @@ void previewTest()
     PreviewPlayer player;
     player.prepare(96000.0);
     const auto g = Genome::fromPatch(factoryPatches()[2].patch);
+    const auto traced = summariseWaveform(renderAudition(g, PreviewPlayer::rate));
+    const auto flat = summariseWaveform(StereoRender{});
+    require(traced != flat, "real audition produced a flat trace");
+    require(std::any_of(traced.begin(), traced.end(), [](auto bin) { return bin[0] < -.2f && bin[1] > .2f; }),
+            "waveform extrema are missing");
+    require(std::all_of(flat.begin(), flat.end(), [](auto bin) { return bin[0] == 0 && bin[1] == 0; }),
+            "silent waveform drew synthetic activity");
     const auto ticket = player.begin();
     player.publish(ticket, renderAudition(g, PreviewPlayer::rate));
     std::array<float, 2048> a {}, b {};
