@@ -130,6 +130,8 @@ void quality()
 }
 }
 
+#include "LabTests.h"
+
 int main(int argc, char** argv)
 {
     try {
@@ -137,6 +139,8 @@ int main(int argc, char** argv)
         if (test == "schema") schema();
         else if (test == "evolution") evolution();
         else if (test == "quality") quality();
+        else if (test == "session") sessionTest();
+        else if (test == "preview") previewTest();
         else return 2;
         std::cout << test << " passed\n";
         return 0;

@@ -5,7 +5,7 @@ option(DARWIN_BUILD_AUDIO_APPS "Build the JUCE renderer, VST3 and Standalone" ON
 set(DARWIN_JUCE_SOURCE_DIR "" CACHE PATH "Existing JUCE source directory for offline builds")
 
 add_library(darwin_core STATIC Source/Core/Patch.cpp Source/Core/Synth.cpp
-    Source/Core/Genome.cpp Source/Core/Audition.cpp Source/Core/Evolution.cpp)
+    Source/Core/Genome.cpp Source/Core/Audition.cpp Source/Core/Evolution.cpp Source/Core/Session.cpp)
 target_include_directories(darwin_core PUBLIC Source/Core)
 target_compile_features(darwin_core PUBLIC cxx_std_17)
 set_target_properties(darwin_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
@@ -68,7 +68,7 @@ if(BUILD_TESTING)
     endforeach()
     add_executable(DarwinGenomeTests Tests/GenomeTests.cpp)
     target_link_libraries(DarwinGenomeTests PRIVATE darwin_core)
-    foreach(test IN ITEMS schema evolution quality)
+    foreach(test IN ITEMS schema evolution quality session preview)
         add_test(NAME darwin.genome.${test} COMMAND DarwinGenomeTests ${test})
     endforeach()
     if(TARGET DarwinRender)

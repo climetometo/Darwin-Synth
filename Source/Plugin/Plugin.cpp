@@ -1,9 +1,12 @@
 #include "Synth.h"
+#include "Lab.h"
+#include "../Shared/GenomeJson.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <atomic>
+#include <charconv>
 
 namespace {
 
@@ -25,17 +28,18 @@ public:
 
     void prepareToPlay(double sampleRate, int) override
     {
-        appliedProgram_ = getCurrentProgram();
-        synth_.setPatch(darwin::factoryPatches()[appliedProgram_].patch);
+        appliedProgram_ = -2;
+        liveVersion_ = 0;
+        updatePatch();
         synth_.prepare(sampleRate);
-        chordPlaying_ = false;
+        lab.preview.prepare(sampleRate);
     }
 
     void releaseResources() override { reset(); }
     void reset() override
     {
         synth_.reset();
-        chordPlaying_ = false;
+        lab.stop();
     }
 
     using AudioProcessor::processBlock;
@@ -45,19 +49,7 @@ public:
         const int channels = audio.getNumChannels();
         if (channels == 0) return;
 
-        const int program = getCurrentProgram();
-        if (program != appliedProgram_) {
-            synth_.setPatch(darwin::factoryPatches()[program].patch);
-            appliedProgram_ = program;
-        }
-        const bool audition = auditionRequested_.load(std::memory_order_relaxed);
-        if (audition != chordPlaying_) {
-            for (int note : {48, 55, 60, 64}) {
-                if (audition) synth_.noteOn(15, note, 0.68f);
-                else synth_.noteOff(15, note);
-            }
-            chordPlaying_ = audition;
-        }
+        updatePatch();
 
         auto* left = audio.getWritePointer(0);
         auto* right = channels == 2 ? audio.getWritePointer(1) : nullptr;
@@ -83,13 +75,14 @@ public:
         }
         if (samples > offset)
             synth_.render(left + offset, right != nullptr ? right + offset : nullptr, samples - offset);
+        lab.preview.mix(left, right, samples);
         midi.clear();
     }
 
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
     int getNumPrograms() override { return darwin::factoryPatchCount; }
-    int getCurrentProgram() override { return program_.load(std::memory_order_relaxed); }
+    int getCurrentProgram() override { return std::max(0, program_.load(std::memory_order_relaxed)); }
     void setCurrentProgram(int index) override
     {
         if (index >= 0 && index < getNumPrograms()) program_.store(index, std::memory_order_relaxed);
@@ -112,69 +105,51 @@ public:
         juce::MemoryInputStream stream(data, static_cast<std::size_t>(size), false);
         if (stream.readInt() == 1) setCurrentProgram(stream.readInt());
     }
-    void audition(bool enable) { auditionRequested_.store(enable, std::memory_order_relaxed); }
+    void useGenome(const darwin::Genome& genome)
+    {
+        custom_.publish(genome);
+        program_.store(-1, std::memory_order_release);
+    }
+
+    darwin::Genome liveGenome() const
+    {
+        const int program = program_.load(std::memory_order_acquire);
+        if (program >= 0) return darwin::Genome::fromPatch(darwin::factoryPatches()[program].patch);
+        darwin::Genome snapshot = darwin::Genome::fromPatch({});
+        unsigned version = 0;
+        custom_.read(snapshot, version);
+        return snapshot;
+    }
 
 private:
-    static_assert(std::atomic<int>::is_always_lock_free && std::atomic<bool>::is_always_lock_free);
+    void updatePatch()
+    {
+        const int program = program_.load(std::memory_order_acquire);
+        if (program >= 0) {
+            if (program != appliedProgram_) synth_.setPatch(darwin::factoryPatches()[program].patch);
+            appliedProgram_ = program;
+            liveVersion_ = 0;
+            return;
+        }
+        darwin::Genome snapshot;
+        if (custom_.read(snapshot, liveVersion_)) {
+            synth_.setPatch(snapshot.toPatch());
+            appliedProgram_ = -1;
+        }
+    }
+
+    static_assert(std::atomic<int>::is_always_lock_free);
     darwin::Synth synth_;
+    darwin::PatchChannel custom_;
     std::atomic<int> program_ {0};
-    std::atomic<bool> auditionRequested_ {false};
-    int appliedProgram_ = -1;
-    bool chordPlaying_ = false;
-};
+    int appliedProgram_ = -2;
+    unsigned liveVersion_ = 0;
 
-class Editor final : public juce::AudioProcessorEditor, private juce::Timer {
 public:
-    explicit Editor(Processor& processor)
-        : AudioProcessorEditor(processor), processor_(processor)
-    {
-        for (int i = 0; i < processor_.getNumPrograms(); ++i)
-            presets_.addItem(processor_.getProgramName(i), i + 1);
-        presets_.setTitle("Factory patch");
-        presets_.setSelectedId(processor_.getCurrentProgram() + 1, juce::dontSendNotification);
-        presets_.onChange = [this] {
-            audition_.setToggleState(false, juce::dontSendNotification);
-            processor_.audition(false);
-            processor_.setCurrentProgram(presets_.getSelectedId() - 1);
-        };
-        audition_.setClickingTogglesState(true);
-        audition_.onClick = [this] { processor_.audition(audition_.getToggleState()); };
-        addAndMakeVisible(presets_);
-        addAndMakeVisible(audition_);
-        setSize(440, 165);
-        startTimerHz(12);
-    }
-
-    ~Editor() override { processor_.audition(false); }
-
-    void paint(juce::Graphics& graphics) override
-    {
-        graphics.fillAll(juce::Colour(0xff111a20));
-        graphics.setColour(juce::Colour(0xff9be6d3));
-        graphics.setFont(juce::FontOptions(26.0f, juce::Font::bold));
-        graphics.drawText("Darwin Synth", 24, 14, 390, 41, juce::Justification::centredLeft);
-        graphics.setColour(juce::Colour(0xffb5c5cc));
-        graphics.setFont(juce::FontOptions(14.0f));
-        graphics.drawText("Play via MIDI or audition a C major chord.", 24, 116, 392, 24,
-                          juce::Justification::centredLeft);
-    }
-
-    void resized() override
-    {
-        presets_.setBounds(24, 70, 220, 32);
-        audition_.setBounds(258, 70, 158, 32);
-    }
-
-private:
-    void timerCallback() override
-    {
-        presets_.setSelectedId(processor_.getCurrentProgram() + 1, juce::dontSendNotification);
-    }
-
-    Processor& processor_;
-    juce::ComboBox presets_;
-    juce::TextButton audition_ {"Audition chord"};
+    darwin::Lab lab;
 };
+
+#include "LabEditor.inc"
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
 
