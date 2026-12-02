@@ -11,7 +11,9 @@
 
 Phase 1 工厂音色参数、乐句与界面由工程生成。运行时无需采样、外部字体、商业插件代码或付费服务。Windows 目标使用系统音频后端。FLAC、Ogg Vorbis 和浏览器组件已关闭。
 
-DARWIN 工程的发布许可待维护者确认。以 JUCE 开源授权发布组合产物时，需要遵守 AGPL-3.0 对应源码与许可义务。VST 3 SDK 的 MIT 许可保留其声明后可与该路径共用。发布前还需按实际构建开关复核内嵌组件完整清单、二进制许可声明、Windows 运行库分发方式，以及项目名称和素材。当前仓库保留这些上游许可说明，不指定项目自身许可证。
+Darwin Synth 原创代码按 AGPL 第 3 版（`AGPL-3.0-only`）授权。[项目许可证](../LICENSE)
+
+Windows 产物使用 JUCE 的 AGPLv3 授权路径。VST 3 SDK 及其他第三方组件保留各自的许可与版权声明。对应源码 ZIP 包含构建脚本和 SHA-256 验证后的原版 JUCE 源码。随上游源码提供的其他模块及示例见 JUCE 自身的许可文件。分发时将对应源码 ZIP 与 Windows ZIP 放在同一 Release 中供免费下载。[GNU AGPLv3](https://www.gnu.org/licenses/agpl-3.0.en.html)
 
 Windows Release 使用 MSVC 动态运行库。归档包含上表所列 JUCE 和内嵌组件的许可文本。MSVC 运行库由系统安装和更新，归档未捆绑运行库安装器。[Microsoft 分发说明](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
 

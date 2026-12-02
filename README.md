@@ -26,4 +26,4 @@ Windows 构建需要 Visual Studio 2022 的 C++ 桌面工作负载、Windows SDK
 - [项目路线图](docs/ROADMAP.md)、[变更记录](CHANGELOG.md)与[恢复记录](docs/DEVELOPMENT.md)
 - [依赖许可及分发状态](docs/THIRD_PARTY.md)
 
-当前版本为本地发布候选 0.9.0-rc1。项目发布许可证待维护者确认。
+当前版本为本地发布候选 0.9.0-rc1。Darwin Synth 原创代码采用 GNU Affero General Public License 第 3 版（`AGPL-3.0-only`）。[许可证全文](LICENSE)

@@ -2,7 +2,7 @@
 
 安装 Visual Studio 2022（使用「使用 C++ 的桌面开发」工作负载）和 Windows SDK。使用 CMake 3.22+。如果 `cmake` 或 `ctest` 在 PowerShell 中不可用，打开 Visual Studio 的 Developer PowerShell，或使用 Visual Studio 安装目录中 `Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin` 下的同名程序。
 
-在仓库根目录运行以下命令。CMake 首次配置会下载固定的 JUCE 源码压缩包并核验 SHA-256。
+在仓库根目录运行以下命令。从对应源码 ZIP 解压时，CMake 自动采用 `third_party/juce-8.0.17-security.zip`，核验 SHA-256 后本地解压。从普通 Git 检出构建时，CMake 下载并核验同一固定版本。已有 ZIP 可通过 `-DDARWIN_JUCE_ARCHIVE:FILEPATH=路径` 显式指定。
 
 ```powershell
 cmake --preset windows-x64
@@ -47,4 +47,6 @@ ctest --test-dir build/core -C Release --output-on-failure
 .\tools\package-windows.ps1
 ~~~
 
-脚本生成并检查六个工厂 DNA、六个工厂 WAV 与 16 个进化 WAV 和对应 DNA，复制依赖许可文本并生成 SHA-256 清单。已存在的同名输出应保留，重复归档时可指定新的 `-OutputDir`。
+脚本生成并检查六个工厂 DNA、六个工厂 WAV 与 16 个进化 WAV 和对应 DNA。Windows 包含项目许可和第三方声明，对应源码 ZIP 保留固定版本的 JUCE 源码 ZIP。若脚本找不到缓存的 JUCE ZIP，请通过 `-JuceArchive` 提供，脚本会核验 SHA-256。
+
+在同一个 GitHub Release 中上传 Windows ZIP、对应源码 ZIP 和 `ARCHIVE-SHA256.txt`。用新的 `-OutputDir` 可保留以往的归档。

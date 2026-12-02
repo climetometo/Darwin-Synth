@@ -1,6 +1,6 @@
 # Phase 6 · 本地发布候选验收
 
-0.9.0-rc1 为 Windows x64 本地发布候选，含 Stage 1–6 的工程源代码、VST3、Standalone、离线渲染器、用户手册及发布说明。正式对外发布等待维护者确认许可和发布授权。
+0.9.0-rc1 为 Windows x64 本地发布候选，含 Stage 1–6 的工程源代码、VST3、Standalone、离线渲染器、用户手册及发布说明。项目已采用 AGPLv3，公开发布由维护者发起。
 
 ## 最终验证
 
@@ -19,4 +19,8 @@
 
 ## 剩余正式发行验收
 
-本机 FL Studio 2024（24.2.2.4597）已启动并打开插件管理器，系统默认 VST3 目录拒绝写入。需在具备安装权限的环境中完成验证扫描、MIDI 演奏、Automation Clip、保存重开和 WAV 导出。公开发布和项目许可证由维护者决定。[Image-Line 安装说明](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/basics_externalplugins.htm)
+本机 FL Studio 2024（24.2.2.4597）已启动并打开插件管理器，系统默认 VST3 目录拒绝写入。需在具备安装权限的环境中完成验证扫描、MIDI 演奏、Automation Clip、保存重开和 WAV 导出。公开发布由维护者发起。[Image-Line 安装说明](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/basics_externalplugins.htm)
+
+## AGPLv3 归档复验
+
+以对应源码 ZIP 的目录结构准备干净构建，CMake 读取本地 JUCE ZIP 并核验 SHA-256。新构建的 Windows x64 Release 通过 16 项 CTest（31.31 秒），VST3 通过 pluginval 10 级无界面验证。

@@ -3,6 +3,7 @@ project(DarwinSynth VERSION 0.9.0 LANGUAGES C CXX)
 
 option(DARWIN_BUILD_AUDIO_APPS "Build the JUCE renderer, VST3 and Standalone" ON)
 set(DARWIN_JUCE_SOURCE_DIR "" CACHE PATH "Existing JUCE source directory for offline builds")
+set(DARWIN_JUCE_ARCHIVE "" CACHE FILEPATH "Verified JUCE ZIP for offline builds")
 
 add_library(darwin_core STATIC Source/Core/Patch.cpp Source/Core/Synth.cpp
     Source/Core/Genome.cpp Source/Core/Audition.cpp Source/Core/Evolution.cpp Source/Core/Session.cpp)
@@ -23,8 +24,18 @@ if(DARWIN_BUILD_AUDIO_APPS)
         if(POLICY CMP0135)
             cmake_policy(SET CMP0135 NEW)
         endif()
+        if(DARWIN_JUCE_ARCHIVE)
+            if(NOT EXISTS "${DARWIN_JUCE_ARCHIVE}")
+                message(FATAL_ERROR "DARWIN_JUCE_ARCHIVE does not exist")
+            endif()
+            set(darwin_juce_url "${DARWIN_JUCE_ARCHIVE}")
+        elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/juce-8.0.17-security.zip")
+            set(darwin_juce_url "${CMAKE_CURRENT_SOURCE_DIR}/third_party/juce-8.0.17-security.zip")
+        else()
+            set(darwin_juce_url "https://codeload.github.com/juce-framework/JUCE/zip/refs/tags/8.0.17-security")
+        endif()
         FetchContent_Declare(JUCE
-            URL https://codeload.github.com/juce-framework/JUCE/zip/refs/tags/8.0.17-security
+            URL "${darwin_juce_url}"
             URL_HASH SHA256=2b41665e622bf84503002056c0315295eb0ba3be5075ce0791b09e5d86dd2aaa)
         FetchContent_MakeAvailable(JUCE)
     endif()

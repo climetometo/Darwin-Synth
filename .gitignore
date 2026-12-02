@@ -18,3 +18,4 @@
 *.key
 Thumbs.db
 .DS_Store
+/third_party/juce-8.0.17-security.zip
